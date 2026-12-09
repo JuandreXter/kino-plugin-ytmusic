@@ -1,0 +1,199 @@
+{
+  "id": "ytmusic",
+  "name": "YouTube Music",
+  "version": "9.11.0",
+  "apiVersion": 32,
+  "entry": "plugin.js",
+  "description": "YouTube Music con interfaz de exploración por carruseles, búsqueda limpia, Playlist IA, biblioteca personal y tu Recap con lo más escuchado.",
+  "author": "JuandreXter",
+  "creator": "JuandreXter",
+  "homepage": "https://github.com/JuandreXter/kino-plugin-ytmusic",
+  "recommends": [
+    "kinotvapp/kino-plugin-lyrics-ytmusic",
+    "kinotvapp/kino-plugin-lyrics-lrclib",
+    "JuanDEVYT/BetterLyrics_plugin"
+  ],
+  "hosts": [
+    "music.youtube.com",
+    "www.youtube.com",
+    "accounts.google.com",
+    "accounts.youtube.com",
+    "*.googlevideo.com"
+  ],
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "episodes",
+    "resolve",
+    "scopedSearch",
+    "download",
+    "migrate",
+    "screen",
+    "ai",
+    "queue"
+  ],
+  "color": "#FF0050",
+  "icon": "icon.png",
+  "section": {
+    "label": "YT Music"
+  },
+  "screen": {
+    "label": "YT Music",
+    "labelEn": "YT Music",
+    "icon": "music",
+    "menuOpens": "both",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsButton": {
+      "label": "Abrir YouTube Music",
+      "labelEn": "Open YouTube Music"
+    }
+  },
+  "panel": {
+    "label": "YT Music",
+    "labelEn": "YT Music",
+    "icon": "music"
+  },
+  "theme": {
+    "accent": "#FF0050",
+    "onAccent": "#000000",
+    "background": "#0A0A0A",
+    "surface": "#1C1C1C",
+    "highlight": "#F1F1F1"
+  },
+  "debug": false,
+  "telemetry": true,
+  "settings": [
+    {
+      "key": "about",
+      "label": "YouTube Music",
+      "type": "section",
+      "hint": "Pestañas Para ti, Explorar, Tendencias y Biblioteca; géneros en Categorías."
+    },
+    {
+      "key": "account",
+      "label": "Tu cuenta de YouTube Music",
+      "type": "section",
+      "hint": "Opcional. Sin sesión usas YouTube Music como invitado. Mira el README."
+    },
+    {
+      "key": "cookieA",
+      "label": "Cookies (parte 1)",
+      "type": "password",
+      "hint": "Primeros 500 caracteres"
+    },
+    {
+      "key": "cookieB",
+      "label": "Cookies (parte 2)",
+      "type": "password",
+      "hint": "Siguientes 500 caracteres, si hacen falta"
+    },
+    {
+      "key": "cookieC",
+      "label": "Cookies (parte 3)",
+      "type": "password",
+      "hint": "Siguientes 500 caracteres, si hacen falta"
+    },
+    {
+      "key": "cookieD",
+      "label": "Cookies (parte 4)",
+      "type": "password",
+      "hint": "Resto (hasta 500 más), si hace falta"
+    },
+    {
+      "key": "linked",
+      "label": "Estado de la sesión",
+      "type": "status"
+    },
+    {
+      "key": "logout",
+      "label": "Cerrar sesión",
+      "type": "action",
+      "confirm": "¿Olvidar las cookies guardadas en todos tus aparatos?"
+    },
+    {
+      "key": "playback",
+      "label": "Reproducción",
+      "type": "section"
+    },
+    {
+      "key": "quality",
+      "label": "Formato de audio",
+      "type": "select",
+      "default": "aac",
+      "options": [
+        {
+          "value": "aac",
+          "label": "AAC (más compatible)"
+        },
+        {
+          "value": "opus",
+          "label": "Opus (más calidad)"
+        }
+      ]
+    },
+    {
+      "key": "method",
+      "label": "Método de reproducción",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automático (recomendado)"
+        },
+        {
+          "value": "browser",
+          "label": "Navegador oculto (experimental)"
+        }
+      ]
+    },
+    {
+      "key": "audio8d",
+      "label": "Audio 8D",
+      "type": "toggle",
+      "default": false,
+      "hint": "Usa la versión 8D si existe; en Servidor alternas con el audio original"
+    },
+    {
+      "key": "content",
+      "label": "Contenido",
+      "type": "section",
+      "hint": "Opcional: filtra lo que sale en búsquedas, Inicio y listas."
+    },
+    {
+      "key": "hideExplicit",
+      "label": "Ocultar contenido explícito",
+      "type": "toggle",
+      "default": false,
+      "hint": "Quita canciones y álbumes marcados como explícitos"
+    },
+    {
+      "key": "donate",
+      "type": "section",
+      "label": "Donar",
+      "labelEn": "Donate",
+      "hint": "Elige método de pago",
+      "hintEn": "Choose a payment method"
+    },
+    {
+      "key": "donate_kofi",
+      "type": "link",
+      "label": "Ko-fi",
+      "labelEn": "Ko-fi",
+      "url": "https://ko-fi.com/JuandreXter"
+    },
+    {
+      "key": "donate_mp",
+      "type": "link",
+      "label": "MercadoPago",
+      "labelEn": "MercadoPago",
+      "url": "https://link.mercadopago.com.co/juandrexterplugins"
+    }
+  ],
+  "browser": true,
+  "visualBrowser": true
+}
