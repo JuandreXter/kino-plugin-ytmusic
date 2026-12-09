@@ -195,5 +195,9 @@
     }
   ],
   "browser": true,
-  "visualBrowser": true
+  "visualBrowser": true,
+  "signature": {
+    "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
+    "value": "5cdd3217bc3e53b79a2c672ab803105cf6b9e3f6bec29ffa90c571e87ac7eaf1eccbb5a2bf7f50e840284c218f840053847eed74c31cf14ed0d9cc3f05f1eb0f"
+  }
 }
