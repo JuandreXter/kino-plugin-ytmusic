@@ -11,7 +11,7 @@
   "recommends": [
     "kinotvapp/kino-plugin-lyrics-ytmusic",
     "kinotvapp/kino-plugin-lyrics-lrclib",
-    "JuanDEVYT/BetterLyrics_plugin"
+    "JuandreXter/kino-plugin-betterlyrics"
   ],
   "hosts": [
     "music.youtube.com",

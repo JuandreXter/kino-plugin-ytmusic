@@ -591,7 +591,7 @@ const RECOMMENDED_PLUGINS = [
     key: "lyrics_better",
     title: "Letras de Better Lyrics",
     subtitle: "Instala Better Lyrics, con la letra sincronizada línea a línea",
-    repo: "JuanDEVYT/BetterLyrics_plugin"
+    repo: "JuandreXter/kino-plugin-betterlyrics"
   }
 ];
 
