@@ -2565,7 +2565,8 @@ export async function screen({ state, route, device, size, lang, installed }) {
       const hero = rails[0] && rails[0].items ? rails[0].items.find((x) => x && x.ref && x.poster) : null;
       children.push(editorialHeader());
       if (hero) children.push(heroCardFor(hero, "hero_trend"));
-      if (hero) children.push({ type: "Card", key: "donate_card", title: "Donar", titleEn: "Donate", children: [
+      if (hero) children.push({ type: "ElevatedButton", key: "donate_btn", labelText: "Donar", labelTextEn: "Donate", onPressed: { ui: [{ toggle: "donate_card", prop: "hidden" }] } });
+      if (hero) children.push({ type: "Card", key: "donate_card", hidden: true, title: "Donar", titleEn: "Donate", children: [
         { type: "Text", key: "donate_hint", text: "Elige método de pago", textEn: "Choose a payment method" },
         { type: "Row", key: "donate_row", wrap: true, gap: 8, children: [
           { type: "ElevatedButton", key: "donate_kofi", labelText: "Ko-fi", labelTextEn: "Ko-fi", onPressed: { go: { url: { href: "https://ko-fi.com/JuandreXter" } } } },
