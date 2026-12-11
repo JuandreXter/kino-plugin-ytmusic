@@ -576,6 +576,12 @@ function toItem(x) {
 // filled in (go.installPlugin, apiVersion 19), where the person confirms the install. Add an entry to offer another.
 const RECOMMENDED_PLUGINS = [
   {
+    key: "lyrics_juan",
+    title: "Letras de JuanLyrics",
+    subtitle: "Instala JuanLyrics, con letras sincronizadas palabra por palabra (Unison, lrc.red y más)",
+    repo: "JuandreXter/kino-plugin-betterlyrics"
+  },
+  {
     key: "lyrics_ytmusic",
     title: "Letras de YouTube Music",
     subtitle: "Instala las letras de YouTube Music: aparece un botón Letra en el reproductor",
@@ -586,12 +592,6 @@ const RECOMMENDED_PLUGINS = [
     title: "Letras de LRCLIB",
     subtitle: "Instala las letras de LRCLIB, con la letra sincronizada línea a línea",
     repo: "kinotvapp/kino-plugin-lyrics-lrclib"
-  },
-  {
-    key: "lyrics_better",
-    title: "Letras de Better Lyrics",
-    subtitle: "Instala Better Lyrics, con la letra sincronizada línea a línea",
-    repo: "JuandreXter/kino-plugin-betterlyrics"
   }
 ];
 
