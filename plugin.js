@@ -4088,6 +4088,30 @@ export async function screenEvent(args) {
 // =============================================================================================
 
 async function fetchLyrics(videoId) {
+  // Try JuanLyrics first (via protocol) when available, so its word-synced lyrics are prioritized.
+  try {
+    if (typeof kino !== "undefined" && kino && kino.plugins && typeof kino.plugins.call === "function") {
+      const n = await safe("lyrics next", () => yt("next", { videoId }), null);
+      const title = n?.header?.musicDetailHeaderRenderer?.title?.runs?.map((r) => r.text).join("") || n?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.title?.runs?.map((r) => r.text).join("") || "";
+      const subtitle = n?.header?.musicDetailHeaderRenderer?.subtitle?.runs?.map((r) => r.text).join("") || "";
+      const artist = subtitle.split(/•|·|\|/)[0].trim() || subtitle.trim();
+      const durationMs = 0;
+      if (title) {
+        const answer = await safe("juanlyrics", () => kino.plugins.call("juanLyrics", "lyrics", { title, artist, durationMs, ids: { youtube: videoId } }), null);
+        if (answer && (Array.isArray(answer.synced) || typeof answer.plain === "string")) {
+          let text = "";
+          if (Array.isArray(answer.synced)) {
+            text = answer.synced.map((l) => (l && l.text ? l.text : "")).filter(Boolean).join("\n");
+          } else if (typeof answer.plain === "string") {
+            text = answer.plain;
+          }
+          if (text) return { text, footer: answer.label ? String(answer.label) : "" };
+        }
+      }
+    }
+  } catch (e) {}
+
+  // Fallback: YouTube Music's own lyrics.
   try {
     const n = await safe("lyrics next", () => yt("next", { videoId }), null);
     if (!n) return null;

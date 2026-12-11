@@ -201,7 +201,17 @@
   "visualBrowser": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "cbcd525d32f655d056bc1b62be6e1f63268cdd9db33538e240db1957f4ef444ffee14f870046e7de01274496cfc387a83d8063f7f9537e9dec35cab8c6b5790a"
+    "value": "68f168e100c39159ba6fe0a04cd752808046f3ec954173a22c73cba24d6d787755e148e338024eaa3410615fa400023513a930d1d1501b18e97bfba3a66bc203"
   },
-  "fetchHosts": "any"
+  "fetchHosts": "any",
+  "consumes": {
+    "juanLyrics": {
+      "repo": "JuandreXter/kino-plugin-betterlyrics",
+      "door": "lyrics",
+      "calls": [
+        "lyrics"
+      ],
+      "streams": []
+    }
+  }
 }
