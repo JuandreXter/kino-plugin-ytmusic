@@ -1,7 +1,7 @@
 {
   "id": "ytmusic",
   "name": "YouTube Music",
-  "version": "9.11.2",
+  "version": "9.11.3",
   "apiVersion": 32,
   "entry": "plugin.js",
   "description": "YouTube Music con interfaz de exploración por carruseles, búsqueda limpia, Playlist IA, biblioteca personal y tu Recap con lo más escuchado.",
@@ -201,7 +201,7 @@
   "visualBrowser": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "68f168e100c39159ba6fe0a04cd752808046f3ec954173a22c73cba24d6d787755e148e338024eaa3410615fa400023513a930d1d1501b18e97bfba3a66bc203"
+    "value": "ad5b5997ca9418293be1c8fc7fac7c7b821a9ebac6cca9dad3351e9e56e329c5914e10a07edf2305be05b2716622f2613e8bb44b11b5da79bd7717de1adb3603"
   },
   "fetchHosts": "any",
   "consumes": {
