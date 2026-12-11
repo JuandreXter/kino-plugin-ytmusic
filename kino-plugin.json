@@ -9,9 +9,9 @@
   "creator": "JuandreXter",
   "homepage": "https://github.com/JuandreXter/kino-plugin-ytmusic",
   "recommends": [
+    "JuandreXter/kino-plugin-betterlyrics",
     "kinotvapp/kino-plugin-lyrics-ytmusic",
-    "kinotvapp/kino-plugin-lyrics-lrclib",
-    "JuandreXter/kino-plugin-betterlyrics"
+    "kinotvapp/kino-plugin-lyrics-lrclib"
   ],
   "hosts": [
     "music.youtube.com",
