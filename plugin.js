@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.11.1";
+const VERSION = "9.11.5";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -25,6 +25,10 @@ try {
 // vista en kino.storage; al volver a cambiar de versión (la clave ya no coincide) vuelven a salir.
 const WHATS_NEW_KEY = "whatsNewSeen";
 const CHANGELOG = [
+  {
+    es: "Arreglado el nombre del usuario en las listas: al abrir una lista, el dueño aparecía como si fuera el artista (y sonaba en el reproductor). Ahora el dueño no se toma como artista. Además, el Recap lee la lista completa (antes solo la primera página), «Reproducir el Recap» sigue con las siguientes canciones en orden al acabar la primera, y la letra busca con el artista real de la canción aunque la lista no lo traiga (por eso a veces salía la letra de otra canción).",
+    en: "Fixed the person's own name in playlists: opening a playlist showed its owner as if it were the artist (and that name played in the player). The owner is no longer taken as the artist. Also, the Recap reads the whole list (before only its first page), «Play the Recap» carries on with the next songs in order when the first one ends, and the lyrics look up the song's real artist even when the list does not carry it (that is why sometimes the lyrics of another song showed up).",
+  },
   {
     es: "Nueva pestaña «Recap» (icono de calendario en la barra inferior): reúne los Recap que YouTube Music guarda en tu biblioteca (los de la temporada, p. ej. «Recap: Mar - Mayo del 2026») con su portada, cuántas canciones y minutos suman, tus artistas más escuchados y el top de canciones en orden, cada una a un toque para reproducirla. Se carga en segundo plano, se puede cambiar de temporada con los chips y actualizar con el botón de la barra. La IA pasa al menú «más» porque Kino admite cinco pestañas como máximo.",
     en: "New «Recap» tab (calendar icon in the bottom bar): it gathers the Recaps YouTube Music keeps in your library (the seasonal ones, e.g. «Recap: Mar - May 2026») with their artwork, how many songs and minutes they add up to, your most played artists and the top songs in order, each one tap away from playing. It loads in the background, seasons switch with chips and the bar button refreshes it. AI moved to the «more» menu because Kino shows five tabs at most.",
@@ -402,7 +406,9 @@ function parseList(r) {
       return Object.assign(base, { type: "artist", id: browse.browseId, artist: "", year: undefined, minutes: undefined, label: "Artista" });
     }
     if (pt !== T_ALBUM && pt !== T_PLAYLIST) return null; // podcasts, perfiles…: fuera de esta versión
-    return Object.assign(base, { type: "browse", id: browse.browseId, pt, label: pt === T_ALBUM ? kindLabel(sub, "Álbum") : "Lista" });
+    // En una lista, el subtítulo trae al dueño (un canal de usuario): no es el artista de la lista.
+    const pick = pt === T_PLAYLIST ? { artist: "" } : {};
+    return Object.assign(base, pick, { type: "browse", id: browse.browseId, pt, label: pt === T_ALBUM ? kindLabel(sub, "Álbum") : "Lista" });
   }
   const overlay =
     r.overlay &&
@@ -441,7 +447,8 @@ function parseTwoRow(t) {
       return Object.assign(base, { type: "artist", id: nav.browseEndpoint.browseId, artist: "", year: undefined, label: "Artista" });
     }
     if (pt !== T_ALBUM && pt !== T_PLAYLIST) return null;
-    return Object.assign(base, { type: "browse", id: nav.browseEndpoint.browseId, pt, label: pt === T_ALBUM ? kindLabel(sub, "Álbum") : "Lista" });
+    const pick = pt === T_PLAYLIST ? { artist: "" } : {};
+    return Object.assign(base, pick, { type: "browse", id: nav.browseEndpoint.browseId, pt, label: pt === T_ALBUM ? kindLabel(sub, "Álbum") : "Lista" });
   }
   return null;
 }
@@ -507,17 +514,35 @@ function headerOf(data) {
   let d = h.description;
   if (d && d.musicDescriptionShelfRenderer) d = d.musicDescriptionShelfRenderer.description;
   const stats = txt(h.secondSubtitle).trim();
+  const sub = (h.subtitle && h.subtitle.runs) || [];
+  // En una lista el subtítulo es «Lista de reproducción · <dueño> · N canciones»: el dueño no es un artista ni una
+  // descripción, así que no se usa para ninguno de los dos (antes salía su nombre donde va el artista).
+  const isList = /^(lista de reproducci[oó]n|playlist)$/i.test(String((sub[0] && sub[0].text) || "").trim());
   let overview = txt(d).trim();
-  if (!overview) overview = txt(h.subtitle).trim();
+  if (!overview && !isList) overview = txt(h.subtitle).trim();
   // Descripción (o subtítulo) y, detrás, las cifras de la cabecera: oyentes, canciones, duración.
   const full = [overview, stats].filter(Boolean).join(" · ");
-  const sub = (h.subtitle && h.subtitle.runs) || [];
   return {
     title: txt(h.title).trim() || undefined,
+    artist: isList ? undefined : artistsOf(sub) || undefined,
     poster: bigThumb(h.thumbnail && (h.thumbnail.musicThumbnailRenderer || h.thumbnail.croppedSquareThumbnailRenderer)),
     year: yearOf(sub),
     stats: stats || undefined,
     overview: full ? full.slice(0, 2000) : undefined,
+  };
+}
+
+// Título y artista de la canción que suena, sacados de la fila de la cola de `next` (la primera es la que
+// suena). Es lo único fiable cuando la cola de Kino no guarda el artista, como al sonar desde una lista.
+function watchMetaOf(data, videoId) {
+  const rows = findAll(data, "playlistPanelVideoRenderer");
+  const row =
+    rows.find((r) => r && r.videoId === videoId) ||
+    rows.find((r) => r && r.navigationEndpoint && r.navigationEndpoint.watchEndpoint && r.navigationEndpoint.watchEndpoint.videoId === videoId);
+  if (!row) return {};
+  return {
+    title: txt(row.title).trim() || undefined,
+    artist: artistsOf((row.longBylineText && row.longBylineText.runs) || []) || undefined,
   };
 }
 
@@ -2121,20 +2146,56 @@ async function recapList() {
   return out;
 }
 
-// Las canciones de un Recap, en el orden en que vienen (de la más escuchada a la menos).
-async function recapTracksOf(ref) {
+// Las canciones de un Recap, en el orden en que vienen (de la más escuchada a la menos). Una lista larga
+// llega en varias páginas: se leen las que quepan en el tiempo (antes solo se leía la primera y faltaban canciones).
+async function recapTracksOf(ref, deadline) {
   const p = parseRef(ref);
   if (!p || p.type !== "b") throw new Error("Recap no válido");
-  const data = await yt("browse", { browseId: p.id }, { timeoutMs: 12000 });
+  let data = await yt("browse", { browseId: p.id }, { timeoutMs: 12000 });
   const tracks = [];
   const seen = new Set();
-  for (const x of collectItems(shelfOf(data))) {
-    if (x.type !== "track" || !keep(x) || seen.has(x.id)) continue;
-    seen.add(x.id);
-    tracks.push(x);
-    if (tracks.length >= 50) break;
+  for (let page = 0; page < 4; page++) {
+    const shelf = shelfOf(data);
+    for (const x of collectItems(shelf)) {
+      if (x.type !== "track" || !keep(x) || seen.has(x.id)) continue;
+      seen.add(x.id);
+      tracks.push(x);
+      if (tracks.length >= 100) break;
+    }
+    const next = nextToken(shelf, data);
+    if (!next || tracks.length >= 100 || page === 3) break;
+    if (deadline && Date.now() + 6000 > deadline) break;
+    data = await ytCont("browse", next, { timeoutMs: 8000 });
   }
   return tracks;
+}
+
+// La lista del Recap guardada: la cola la usa para seguir con las canciones siguientes en orden.
+// Se renueva al cargar el Recap y caduca a las 12 horas.
+const RECAP_QUEUE_KEY = "recapQueue";
+function recapQueueSave(tracks) {
+  try {
+    const list = (tracks || [])
+      .filter((t) => t && /^t:/.test(String(t.ref || "")))
+      .slice(0, 100)
+      .map((t) => ({ ref: t.ref, title: String(t.title || "").slice(0, 200), artist: String(t.artist || "").slice(0, 200) }));
+    // kino.storage guarda texto: el valor va como JSON.
+    if (list.length) kino.storage.set(RECAP_QUEUE_KEY, JSON.stringify({ at: Date.now(), tracks: list }), { ttlMs: 12 * 3600 * 1000 });
+    else kino.storage.remove(RECAP_QUEUE_KEY);
+  } catch (e) {}
+}
+function recapQueueOf() {
+  try {
+    const raw = kino.storage.get(RECAP_QUEUE_KEY);
+    const saved = typeof raw === "string" ? JSON.parse(raw) : null;
+    const list = saved && Array.isArray(saved.tracks) ? saved.tracks : [];
+    if (!list.length || Date.now() - Number(saved.at || 0) > 12 * 3600 * 1000) return [];
+    return list
+      .map((t) => Object.assign({}, t, { id: (parseRef(t.ref) || {}).id || "" }))
+      .filter((t) => t.id);
+  } catch (e) {
+    return [];
+  }
 }
 
 // Canciones, artistas distintos, minutos y los artistas que más suenan, contados sobre la lista.
@@ -2203,9 +2264,11 @@ async function recapTick(s) {
     }
     const sel = s.recaps.find((r) => r.ref === s.recapSel) || s.recaps[0];
     s.recapSel = sel.ref;
-    const tracks = await recapTracksOf(sel.ref);
+    const tracks = await recapTracksOf(sel.ref, Date.now() + 20000);
     const stats = recapStats(tracks);
     s.recapTracks = slimItems(tracks.map(toItem), 40);
+    // El orden completo (no el recortado) es el que sigue la cola al acabar una canción del Recap.
+    recapQueueSave(tracks.map(toItem));
     s.recapInfo = {
       title: sel.title,
       poster: sel.poster || "",
@@ -2911,8 +2974,8 @@ export async function screen({ state, route, device, size, lang, installed }) {
         buttons.push({
           type: "ElevatedButton",
           key: "recap_play_top",
-          labelText: "Reproducir lo más escuchado",
-          labelTextEn: "Play your top song",
+          labelText: "Reproducir el Recap",
+          labelTextEn: "Play the Recap",
           icon: "play",
           onPressed: { go: { play: { ref: first.ref, kind: "music", id: first.id, title: first.title } } }
         });
@@ -4116,14 +4179,17 @@ async function trackOf(videoId, hintTitle) {
 async function fetchLyrics(videoId, hintTitle) {
   // One `next` read for both paths: its header can name the song and its lyrics tab is the fallback.
   const n = await safe("lyrics next", () => yt("next", { videoId }), null);
-  const head = n ? (headerOf(n) || {}) : {};
+  const head = n ? Object.assign({}, headerOf(n) || {}, watchMetaOf(n, videoId)) : {};
   const meta = await trackOf(videoId, hintTitle);
   const title = meta.title || head.title || "";
+  // El artista de la cola puede faltar (al sonar desde una lista, Kino no lo guarda): la cabecera de la
+  // pista en `next` sí lo dice, y con él la letra no cae en otra canción que se llama igual.
+  const artist = meta.artist || head.artist || "";
 
   // Try JuanLyrics first (via protocol) when available, so its word-synced lyrics are prioritized.
   try {
     if (title && typeof kino !== "undefined" && kino && kino.plugins && typeof kino.plugins.call === "function") {
-      const answer = await safe("juanlyrics", () => kino.plugins.call("juanLyrics", "lyrics", { title, artist: meta.artist, ids: { youtube: videoId } }), null);
+      const answer = await safe("juanlyrics", () => kino.plugins.call("juanLyrics", "lyrics", { title, artist, ids: { youtube: videoId } }), null);
       if (answer && (Array.isArray(answer.synced) || typeof answer.plain === "string")) {
         let text = "";
         if (Array.isArray(answer.synced)) {
@@ -4354,6 +4420,19 @@ export async function upNext(arg) {
   const seed = current && parseRef(current.ref);
   if (!seed || seed.type !== "t") return { tracks: [] };
   const taken = takenFromQueue(Object.assign({}, queue, { current }));
+  // Si la canción es de un Recap, la cola sigue con las siguientes de ese Recap en orden (y no con la radio).
+  const recap = recapQueueOf();
+  const at = recap.findIndex((t) => t.id === seed.id);
+  if (at >= 0) {
+    const known = new Set(taken.map((t) => t.id));
+    const rest = recap.slice(at + 1).filter((t) => !known.has(t.id)).slice(0, QUEUE_BATCH);
+    if (rest.length) {
+      return { tracks: rest.map((t) => ({ ref: t.ref, title: t.title, artist: t.artist || undefined, still: stillOf(t.id) })) };
+    }
+    try {
+      kino.storage.remove(RECAP_QUEUE_KEY);
+    } catch (e) {}
+  }
   const deadline = Date.now() + 18000;
   let tracks = await similarTo(seed.id, taken, QUEUE_BATCH, artistSet(current.artist), deadline);
   if (!tracks.length) {
