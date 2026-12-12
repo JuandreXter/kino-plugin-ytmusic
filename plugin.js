@@ -204,7 +204,7 @@ function loginIssue(e) {
   return "network_error";
 }
 function loginMessage(issue) {
-  return ({ capture_empty: "No se recibieron cookies de Google.", capture_incomplete: "La sesión llegó incompleta. Vuelve a vincular y pulsa Listo cuando YouTube Music haya cargado.", auth_rejected: "Google rechazó la sesión. Vuelve a vincularla.", network_timeout: "No se pudo comprobar ahora. La sesión quedó guardada; usa Revisar sesión.", rate_limited: "Google limitó temporalmente las solicitudes. Espera unos minutos.", network_error: "No se pudo comprobar la sesión ahora." })[issue] || "No se pudo vincular la cuenta.";
+  return ({ capture_empty: "No se recibieron cookies de Google.", capture_incomplete: "La sesión llegó incompleta. Vuelve a vincular y espera a que la ventana llegue a YouTube Music.", auth_rejected: "Google rechazó la sesión. Vuelve a vincularla.", network_timeout: "No se pudo comprobar ahora. La sesión quedó guardada; usa Revisar sesión.", rate_limited: "Google limitó temporalmente las solicitudes. Espera unos minutos.", network_error: "No se pudo comprobar la sesión ahora." })[issue] || "No se pudo vincular la cuenta.";
 }
 
 function authHeaders(cookie) {
@@ -642,7 +642,7 @@ function accountOptionsNode() {
           {
             type: "Text",
             key: "opt_browser_txt",
-            text: "Inicia sesión con Google. Cuando cargue por completo la página de YouTube Music, pulsa Listo: Kino guarda las cookies y comprueba la cuenta.",
+            text: "Inicia sesión con Google. En cuanto llegues a YouTube Music, la ventana se cierra sola, vuelves al plugin y Kino guarda las cookies y comprueba la cuenta.",
             textEn: "You sign in with Google in a Kino window. Kino keeps the cookies for the plugin: you copy nothing.",
             color: "muted"
           },
@@ -4020,19 +4020,27 @@ async function screenEventImpl({ name, arg, value, state, route, device, lang, i
       return { state: s, toast: "Este aparato no permite vincular con el navegador. Usa la opción manual." };
     }
     // The cookies go straight into the first cookie setting (Kino writes them; this script never sees them).
-    const r = await kino.visualBrowser.open({
-      url: "https://accounts.google.com/ServiceLogin?service=youtube&continue=" + encodeURIComponent("https://music.youtube.com/"),
-      title: "YouTube Music",
-      userAgent: "browser",
-      // Do not auto-close on URL: Google reaches music.youtube.com before it finishes settling its session cookies.
-      // Kino shows Listo; the person presses it only after the YouTube Music home has visibly loaded.
-      collect: { cookies: LINK_COOKIES, finalUrl: true, storeAs: { setting: "cookieA", spill: ["cookieB", "cookieC", "cookieD"], format: "header", thenEvent: "account_linked" } },
-      timeoutMs: 600000
-    });
+    let r;
+    try {
+      r = await kino.visualBrowser.open({
+        url: "https://accounts.google.com/ServiceLogin?service=youtube&continue=" + encodeURIComponent("https://music.youtube.com/"),
+        title: "YouTube Music",
+        userAgent: "browser",
+        // Callback: Google ends the sign-in chain on YouTube Music. The window closes there by itself, so the person comes back
+        // to the plugin without doing anything else. Closing on SAPISID (mid-chain) collected too few cookies and opened YouTube
+        // Music as a guest; this URL is the end of the chain, where NID, SIDCC and the *PSIDTS are already written.
+        doneWhen: { urlMatches: "https://music.youtube.com/*" },
+        collect: { cookies: LINK_COOKIES, finalUrl: true, storeAs: { setting: "cookieA", spill: ["cookieB", "cookieC", "cookieD"], format: "header", thenEvent: "account_linked" } },
+        timeoutMs: 600000
+      });
+    } catch (e) {
+      kino.log("link_account: visualBrowser.open failed:", e && (e.code || e.message));
+      return { state: s, toast: "No se pudo abrir la ventana de Google. Usa la opción manual." };
+    }
     // `stored` proves persistence only. account_linked performs the authenticated verification before declaring success.
     if (r.status === "done" && r.stored) return { state: Object.assign({}, s, { linkedNow: true, sessionOff: false, accountIssue: "checking" }), toast: "Verificando cuenta…" };
-    if (r.status === "timeout") return { state: s, toast: "La ventana agotó el tiempo. Inicia sesión, espera a que cargue YouTube Music y pulsa Listo." };
-    return { state: s, toast: r.status === "closed" ? "No se vinculó la cuenta: completa Google, espera YouTube Music y pulsa Listo." : "No se pudo vincular la cuenta" };
+    if (r.status === "timeout") return { state: s, toast: "La ventana agotó el tiempo sin llegar a YouTube Music. Vuelve a intentarlo." };
+    return { state: s, toast: r.status === "closed" ? "Se cerró la ventana antes de llegar a YouTube Music: la cuenta no se vinculó." : "No se pudo vincular la cuenta" };
   }
 
   if (name === "toggle_8d_setting") {
@@ -4041,9 +4049,11 @@ async function screenEventImpl({ name, arg, value, state, route, device, lang, i
   }
 
   if (name === "logout_session") {
+    // Kino drops `clearSettings` from a screen answer: only a settings action clears settings. A password setting written as
+    // null from the screen IS emptied, saved and synced, so these four writes really remove the cookies (and the jar with them).
     return {
       state: Object.assign({}, s, { libRows: [], libraryItems: null, linkedNow: false, sessionOff: true }),
-      clearSettings: COOKIE_KEYS.slice(),
+      config: { cookieA: null, cookieB: null, cookieC: null, cookieD: null },
       toast: "Sesión cerrada"
     };
   }
@@ -4087,33 +4097,47 @@ export async function screenEvent(args) {
 // PANEL DEL REPRODUCTOR (apiVersion 14 / enhancements)
 // =============================================================================================
 
-async function fetchLyrics(videoId) {
+// Title and artist of the track that is playing: the ref's own title (refs carry it) plus Kino's queue, which has both.
+// The `next` header is only the last resort: its shape changes between YouTube Music builds.
+async function trackOf(videoId, hintTitle) {
+  let title = hintTitle || "";
+  let artist = "";
+  const api = queueApi();
+  if (api && typeof api.list === "function") {
+    try {
+      const q = await api.list();
+      const t = ((q && q.tracks) || []).find((x) => x && (x.ref === "t:" + videoId || String(x.ref || "").startsWith("t:" + videoId + "|")));
+      if (t) { if (!title) title = t.title || ""; artist = t.artist || ""; }
+    } catch (e) {}
+  }
+  return { title, artist };
+}
+
+async function fetchLyrics(videoId, hintTitle) {
+  // One `next` read for both paths: its header can name the song and its lyrics tab is the fallback.
+  const n = await safe("lyrics next", () => yt("next", { videoId }), null);
+  const head = n ? (headerOf(n) || {}) : {};
+  const meta = await trackOf(videoId, hintTitle);
+  const title = meta.title || head.title || "";
+
   // Try JuanLyrics first (via protocol) when available, so its word-synced lyrics are prioritized.
   try {
-    if (typeof kino !== "undefined" && kino && kino.plugins && typeof kino.plugins.call === "function") {
-      const n = await safe("lyrics next", () => yt("next", { videoId }), null);
-      const title = n?.header?.musicDetailHeaderRenderer?.title?.runs?.map((r) => r.text).join("") || n?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.title?.runs?.map((r) => r.text).join("") || "";
-      const subtitle = n?.header?.musicDetailHeaderRenderer?.subtitle?.runs?.map((r) => r.text).join("") || "";
-      const artist = subtitle.split(/•|·|\|/)[0].trim() || subtitle.trim();
-      const durationMs = 0;
-      if (title) {
-        const answer = await safe("juanlyrics", () => kino.plugins.call("juanLyrics", "lyrics", { title, artist, durationMs, ids: { youtube: videoId } }), null);
-        if (answer && (Array.isArray(answer.synced) || typeof answer.plain === "string")) {
-          let text = "";
-          if (Array.isArray(answer.synced)) {
-            text = answer.synced.map((l) => (l && l.text ? l.text : "")).filter(Boolean).join("\n");
-          } else if (typeof answer.plain === "string") {
-            text = answer.plain;
-          }
-          if (text) return { text, footer: answer.label ? String(answer.label) : "" };
+    if (title && typeof kino !== "undefined" && kino && kino.plugins && typeof kino.plugins.call === "function") {
+      const answer = await safe("juanlyrics", () => kino.plugins.call("juanLyrics", "lyrics", { title, artist: meta.artist, ids: { youtube: videoId } }), null);
+      if (answer && (Array.isArray(answer.synced) || typeof answer.plain === "string")) {
+        let text = "";
+        if (Array.isArray(answer.synced)) {
+          text = answer.synced.map((l) => (l && l.text ? l.text : "")).filter(Boolean).join("\n");
+        } else if (typeof answer.plain === "string") {
+          text = answer.plain;
         }
+        if (text) return { text, footer: answer.label ? String(answer.label) : "" };
       }
     }
   } catch (e) {}
 
   // Fallback: YouTube Music's own lyrics.
   try {
-    const n = await safe("lyrics next", () => yt("next", { videoId }), null);
     if (!n) return null;
     const tabs = n.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs || [];
     let browseId = null;
@@ -4545,7 +4569,7 @@ export async function panel(context) {
   if (isScreen) {
     let rootNode;
     if (currentTab === "lyrics") {
-      const lyricsData = videoId ? await fetchLyrics(videoId) : null;
+      const lyricsData = videoId ? await fetchLyrics(videoId, p && p.title) : null;
       rootNode = {
         type: "SingleChildScrollView",
         key: "p_lyrics_scroll",
