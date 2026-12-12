@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.11.5";
+const VERSION = "9.11.6";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -25,6 +25,10 @@ try {
 // vista en kino.storage; al volver a cambiar de versión (la clave ya no coincide) vuelven a salir.
 const WHATS_NEW_KEY = "whatsNewSeen";
 const CHANGELOG = [
+  {
+    es: "La carátula al sonar una lista ya es la de la canción: cuando su fila no traía miniatura, el plugin usaba la portada de la lista (la de la cabecera) y esa salía en el reproductor.",
+    en: "The cover while a playlist plays is now the song's: when its row had no thumbnail, the plugin used the playlist cover (the one in the header) and that is what the player showed.",
+  },
   {
     es: "Arreglado el nombre del usuario en las listas: al abrir una lista, el dueño aparecía como si fuera el artista (y sonaba en el reproductor). Ahora el dueño no se toma como artista. Además, el Recap lee la lista completa (antes solo la primera página), «Reproducir el Recap» sigue con las siguientes canciones en orden al acabar la primera, y la letra busca con el artista real de la canción aunque la lista no lo traiga (por eso a veces salía la letra de otra canción).",
     en: "Fixed the person's own name in playlists: opening a playlist showed its owner as if it were the artist (and that name played in the player). The owner is no longer taken as the artist. Also, the Recap reads the whole list (before only its first page), «Play the Recap» carries on with the next songs in order when the first one ends, and the lyrics look up the song's real artist even when the list does not carry it (that is why sometimes the lyrics of another song showed up).",
@@ -1047,7 +1051,9 @@ const episodeOf = (x, i, head) => {
     number: i + 1,
     ref: trackRef(x.id, x.title),
     title: x.title.slice(0, 200),
-    still: x.poster || head.poster,
+    // La carátula es SIEMPRE la de la canción: si su fila no trae miniatura, se arma con el id del video.
+    // Antes caía en la portada de la lista (la de la cabecera) y el reproductor enseñaba esa.
+    still: x.poster || "https://i.ytimg.com/vi/" + x.id + "/hqdefault.jpg",
     runtimeMinutes: x.minutes,
     overview: facts.length ? facts.join(" · ").slice(0, 2000) : undefined,
   };
