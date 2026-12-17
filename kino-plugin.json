@@ -1,7 +1,7 @@
 {
   "id": "ytmusic",
   "name": "YouTube Music",
-  "version": "9.11.6",
+  "version": "9.12.0",
   "apiVersion": 32,
   "entry": "plugin.js",
   "description": "YouTube Music con interfaz de exploración por carruseles, búsqueda limpia, Playlist IA, biblioteca personal y tu Recap con lo más escuchado.",
@@ -36,6 +36,26 @@
     "ai",
     "queue"
   ],
+  "enhancements": {
+    "38": {
+      "capabilities": [
+        "playerSlot"
+      ],
+      "slot": {
+        "elements": [
+          {
+            "id": "video",
+            "kind": "button",
+            "mode": "overlay"
+          }
+        ],
+        "surfaces": [
+          "music",
+          "tv"
+        ]
+      }
+    }
+  },
   "color": "#FF0050",
   "icon": "icon.png",
   "section": {
@@ -201,7 +221,7 @@
   "visualBrowser": true,
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "bb67a6aa75eb304386749a12eb5f6031b3cd1958e430af286ac68e30b25c52b4a9e3ea1b243f315d098f5bb28879089bbcf391a0ab20ae9d2f361f01c5a52d01"
+    "value": "4245f6b2c2490166d8a85240421f610eedbb42f0c2b6d313732400badc4efeb6f44f66f13d62c59554f710d772b456db2ecd69a98470b4b3035a1ea36f5d040b"
   },
   "fetchHosts": "any",
   "consumes": {

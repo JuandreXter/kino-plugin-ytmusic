@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.11.6";
+const VERSION = "9.12.0";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -25,6 +25,10 @@ try {
 // vista en kino.storage; al volver a cambiar de versión (la clave ya no coincide) vuelven a salir.
 const WHATS_NEW_KEY = "whatsNewSeen";
 const CHANGELOG = [
+  {
+    es: "Nuevo botón «Ver video» en el reproductor (música del celular y TV): pasa la canción que suena al reproductor de video en el mismo punto. Pide sesión iniciada: sin ella, avisa que hace falta vincular la cuenta.",
+    en: "New \"Watch video\" button in the player (phone music player and TV): switches the song that plays to the video player at the same point. It needs a linked session: without one, it says the account must be linked.",
+  },
   {
     es: "La carátula al sonar una lista ya es la de la canción: cuando su fila no traía miniatura, el plugin usaba la portada de la lista (la de la cabecera) y esa salía en el reproductor.",
     en: "The cover while a playlist plays is now the song's: when its row had no thumbnail, the plugin used the playlist cover (the one in the header) and that is what the player showed.",
@@ -1377,6 +1381,116 @@ async function resolveDirect(videoId) {
   return stream;
 }
 
+// --- Video para el botón "Ver video" (playerSlot, apiVersion 38) ---------------------------------
+// Mismo /player, pero con la sesión de la persona y buscando imagen. Sin sesión no se intenta: la
+// persona ve el aviso de que hace falta iniciar sesión.
+
+const VIDEO_NO_SESSION = "Para ver el video necesitas iniciar sesión en YouTube Music. Vincula tu cuenta en los ajustes del plugin.";
+
+// Con video y audio juntos (itag 18/22) si existe; si no, el mejor video mp4 hasta 1080p y su audio AAC.
+function pickVideo(sd) {
+  const bySize = (a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0);
+  const muxed = ((sd && sd.formats) || []).filter((f) => f && f.url && /^video\/mp4/.test(f.mimeType || "") && !f.isDrc);
+  if (muxed.length) return { video: muxed.slice().sort(bySize)[0], audio: null };
+  const vids = ((sd && sd.adaptiveFormats) || []).filter(
+    (f) => f && f.url && /^video\/mp4/.test(f.mimeType || "") && !f.isDrc && (f.height || 0) <= 1080,
+  );
+  if (!vids.length) return null;
+  const au = orderFormats(sd.adaptiveFormats, "aac")[0];
+  if (!au) return null;
+  return { video: vids.slice().sort(bySize)[0], audio: au };
+}
+
+async function playerForVideo(videoId, cookie) {
+  const { hl, gl } = locale();
+  const vd = await visitorData();
+  let lastStatus = null;
+  let fallback = null;
+  for (const c of CLIENTS) {
+    let r;
+    try {
+      const headers = Object.assign(
+        {
+          "Content-Type": "application/json",
+          "User-Agent": c.ua,
+          "X-YouTube-Client-Name": c.id,
+          "X-YouTube-Client-Version": c.client.clientVersion,
+          Origin: "https://www.youtube.com",
+        },
+        authHeaders(cookie),
+      );
+      if (vd) headers["X-Goog-Visitor-Id"] = vd;
+      r = await kino.fetch(PLAYER_URL, {
+        method: "POST",
+        headers,
+        body: {
+          json: {
+            videoId,
+            context: { client: Object.assign({}, c.client, { hl, gl }, vd ? { visitorData: vd } : {}) },
+            contentCheckOk: true,
+            racyCheckOk: true,
+          },
+        },
+        cookies: false,
+        timeoutMs: 15000,
+      });
+    } catch (e) {
+      kino.log("video", c.client.clientName, e.code || "error");
+      if (e.code === "host_not_allowed") throw e;
+      continue;
+    }
+    if (!r.ok) {
+      kino.log("video", c.client.clientName, "http", r.status);
+      continue;
+    }
+    const d = r.json();
+    const status = d.playabilityStatus || {};
+    if (status.status !== "OK") {
+      lastStatus = status;
+      kino.log("video", c.client.clientName, String(status.status), "reason=" + String(status.reason || "").slice(0, 120));
+      continue;
+    }
+    const sd = d.streamingData || {};
+    const pick = pickVideo(sd);
+    if (!pick) {
+      kino.log("video", c.client.clientName, "sin formato de video");
+      continue;
+    }
+    const st = await probeUrl(pick.video.url, c.ua, false, Number(pick.video.contentLength));
+    kino.log("video probe", c.client.clientName, "itag " + pick.video.itag, "->", st);
+    const found = { client: c, sd, pick };
+    if (st === 200 || st === 206) return found;
+    if (!fallback) fallback = found;
+  }
+  if (fallback) return fallback;
+  if (lastStatus && (lastStatus.status === "LOGIN_REQUIRED" || lastStatus.status === "ERROR")) {
+    throw kino.error("auth_required", "ver video: " + String(lastStatus.status), {
+      userMessage: "No se pudo ver el video: la sesión de YouTube Music no sirve o venció. Vuelve a vincular tu cuenta en los ajustes del plugin.",
+    });
+  }
+  throw kino.error("not_found", "sin formato de video", { userMessage: "Este tema no tiene video disponible en YouTube." });
+}
+
+async function resolveVideo(videoId) {
+  const cookie = savedCookie();
+  if (!cookie) throw kino.error("auth_required", "ver video sin sesión", { userMessage: VIDEO_NO_SESSION });
+  const key = "stream:video:" + videoId;
+  const hit = cacheGet(key);
+  if (hit) return hit;
+  const { client, sd, pick } = await playerForVideo(videoId, cookie);
+  const v = pick.video;
+  const label = String(v.qualityLabel || (v.height ? v.height + "p" : "")).slice(0, 20);
+  const stream = { url: v.url, mime: mimeOf(v) || "video/mp4", headers: { "User-Agent": client.ua }, label: "Video" + (label ? " " + label : "") };
+  if (pick.audio) stream.audioTracks = [{ lang: "und", url: pick.audio.url, label: "Audio AAC" }];
+  const ms = Number(v.approxDurationMs || (pick.audio && pick.audio.approxDurationMs));
+  if (Number.isFinite(ms) && ms > 0) stream.durationMs = Math.round(ms);
+  const exp = Number(sd.expiresInSeconds);
+  if (Number.isFinite(exp) && exp > 0) stream.expiresInSeconds = Math.max(30, Math.min(86400, Math.round(exp) - 300));
+  const ttl = Number(stream.expiresInSeconds) > 60 ? (Number(stream.expiresInSeconds) - 30) * 1000 : 0;
+  if (ttl) cachePut(key, stream, ttl);
+  return stream;
+}
+
 // --- Camino 2: el reproductor real de YouTube Music en el navegador oculto de Kino ------------
 // La página genera la URL con todos sus tokens; Kino no la gasta y nos la entrega con los
 // encabezados que la página usó. Hay que quitarle los parámetros de rango/trozo del reproductor web.
@@ -1668,6 +1782,9 @@ async function find8dVersion(originalId, title) {
 export async function resolve(ref, options) {
   kino.log("ytmusic v" + VERSION + " resolve");
   const canBrowse = !!(kino.browser && typeof kino.browser.capture === "function");
+  // Botón "Ver video" del reproductor: la misma pista, pero con imagen. Sin sesión, avisa que hace falta iniciar sesión.
+  const asVideo = /^tv:([A-Za-z0-9_-]{11})/.exec(String(ref || ""));
+  if (asVideo) return resolveVideo(asVideo[1]);
   // Copia perezosa del navegador oculto (Kino la pide con su propio ref; si la pide el cambio automático tiene 20 s).
   const lazy = /^tb:([A-Za-z0-9_-]{11})$/.exec(String(ref || ""));
   if (lazy) {
@@ -4776,4 +4893,45 @@ export async function panelAction(event, context) {
 
 export async function playerEvent(event, context) {
   return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Botón "Ver video" en el reproductor (capability "playerSlot", apiVersion 38)
+// Se dibuja en el reproductor de música del celular ("music") y en el de la TV ("tv").
+// ---------------------------------------------------------------------------------------------
+
+const SLOT_VIDEO = "video";
+
+// La pista que suena, solo si es de este plugin: { id, title } o null.
+function slotTrack(context) {
+  const c = context || {};
+  if (c.foreign === true || c.live === true) return null;
+  const p = parseRef(c.ref);
+  if (!p || p.type !== "t" || !/^[A-Za-z0-9_-]{11}$/.test(p.id)) return null;
+  return p;
+}
+
+export async function playerSlot(context) {
+  await null;
+  const p = slotTrack(context);
+  if (!p) return { items: [] };
+  const linked = !!savedCookie();
+  return { items: [{ id: SLOT_VIDEO, label: "Ver video", icon: linked ? "movie" : "lock" }] };
+}
+
+export async function playerSlotAction(event, context) {
+  await null;
+  const e = event || {};
+  const c = (e && e.context) || context || {};
+  const id = String(e.id || "");
+  if (id !== SLOT_VIDEO) return null;
+  const p = slotTrack(c);
+  if (!p) return null;
+  // El cambio lo hace Kino con su resolve() normal (ref "tv:"). Si no hay sesión, resolve() devuelve
+  // el aviso "Para ver el video necesitas iniciar sesión en YouTube Music...".
+  const title = String(c.title || p.title || "Video").slice(0, 200);
+  const play = { ref: "tv:" + p.id + "|" + encodeURIComponent(title), kind: "movie", id: p.id, title };
+  const pos = Number(c.positionMs);
+  if (Number.isFinite(pos) && Math.floor(pos) > 0) play.positionMs = Math.floor(pos);
+  return { play };
 }
