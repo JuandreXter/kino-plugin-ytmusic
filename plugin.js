@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.12.1";
+const VERSION = "9.12.2";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -4902,12 +4902,46 @@ export async function playerEvent(event, context) {
 
 const SLOT_VIDEO = "video";
 
+// Kino 0.9.99 pasa la referencia de un título del plugin codificada: "plg1:<plugin>:<base64url(JSON)>".
+// El JSON trae {"id":"t.<videoId>", ...}; de ahí se saca el videoId.
+function decodePlgRef(ref) {
+  const m = /^plg1:[^:]*:([A-Za-z0-9_-]+)$/.exec(String(ref || ""));
+  if (!m) return null;
+  try {
+    let b = m[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b.length % 4) b += "=";
+    const bin = atob(b);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const j = JSON.parse(new TextDecoder("utf-8").decode(bytes));
+    return j && typeof j === "object" ? j : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 // La pista que suena, solo si es de este plugin: { id, title } o null.
 function slotTrack(context) {
   const c = context || {};
   if (c.foreign === true || c.live === true) return null;
-  const p = parseRef(c.ref);
-  if (!p || p.type !== "t" || !/^[A-Za-z0-9_-]{11}$/.test(p.id)) return null;
+  let p = parseRef(c.ref);
+  const ok = (x) => !!x && x.type === "t" && /^[A-Za-z0-9_-]{11}$/.test(x.id);
+  if (!ok(p) && /^plg1:/.test(String(c.ref || ""))) {
+    const j = decodePlgRef(c.ref);
+    const idOf = (v) => {
+      const m = /^t\.([A-Za-z0-9_-]{11})$/.exec(String(v || "")) || /^t:([A-Za-z0-9_-]{11})/.exec(String(v || ""));
+      return m ? m[1] : "";
+    };
+    let id = j ? idOf(j.id) || idOf(j.ref) || idOf(j.k) || idOf(j.r) : "";
+    if (!id && j) {
+      for (const k of Object.keys(j)) {
+        id = idOf(j[k]);
+        if (id) break;
+      }
+    }
+    if (id) p = { type: "t", id, params: "", title: String((j && (j.title || j.t)) || c.title || "").slice(0, 200) };
+  }
+  if (!ok(p)) return null;
   return p;
 }
 
@@ -4919,7 +4953,7 @@ export async function playerSlot(context) {
     "slot",
     "surface=" + String(c.surface || "-"),
     "kind=" + String(c.kind || "-"),
-    "ref=" + String(c.ref || "").slice(0, 48),
+    "ref=" + String(c.ref || "").slice(0, 240),
     (c.foreign === true ? "foreign " : "") + (c.live === true ? "live " : "") + "-> " + (p ? "button" : "none"),
   );
   if (!p) return { items: [] };
