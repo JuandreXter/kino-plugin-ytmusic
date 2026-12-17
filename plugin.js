@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.12.2";
+const VERSION = "9.13.0";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -1471,13 +1471,97 @@ async function playerForVideo(videoId, cookie) {
   throw kino.error("not_found", "sin formato de video", { userMessage: "Este tema no tiene video disponible en YouTube." });
 }
 
-async function resolveVideo(videoId) {
+// --- La versión videoclip de la pista (botón "Ver video") -----------------------------------------
+// La pista que suena puede ser la versión de audio (art track) y no el videoclip. Se busca el videoclip
+// como lo hace YouTube Music (el botón "Canción/Video" de su reproductor): primero la pareja que da
+// `next`; si no hay, la búsqueda de videos de YouTube Music.
+
+const MUSIC_ATV_TYPE = "MUSIC_VIDEO_TYPE_ATV";
+const SEARCH_VIDEOS = "EgWKAQIQAWoKEAkQChAFEAMQBA=="; // filtro "Videos" de la búsqueda de YouTube Music
+
+const videoTypeOf = (r) =>
+  r?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || "";
+
+// La pareja de [videoId] en una respuesta de `next`: su videoclip si suena la canción de estudio, o la
+// propia pista si ya es un videoclip. Null si YouTube no la empareja.
+function pairVideo(n, videoId) {
+  if (!n) return null;
+  for (const w of findAll(n, "playlistPanelVideoWrapperRenderer")) {
+    const primary = w && w.primaryRenderer && w.primaryRenderer.playlistPanelVideoRenderer;
+    if (!primary) continue;
+    const halves = [];
+    for (const c of (w && w.counterpart) || []) {
+      const r = c && c.counterpartRenderer && c.counterpartRenderer.playlistPanelVideoRenderer;
+      if (r) halves.push(r);
+    }
+    const atv = (r) => videoTypeOf(r) === MUSIC_ATV_TYPE;
+    if (primary.videoId === videoId) {
+      const other = halves.find((r) => r.videoId && r.videoId !== videoId && !atv(r));
+      if (other) return other.videoId;
+      if (!atv(primary)) return videoId;
+    } else if (halves.some((r) => r.videoId === videoId)) {
+      if (primary.videoId && primary.videoId !== videoId && !atv(primary)) return primary.videoId;
+    }
+  }
+  return null;
+}
+
+// Búsqueda de videos: el primero que se llama como la canción y es del mismo artista.
+async function searchVideoId(videoId, title, artist) {
+  const q = [title, artist].filter(Boolean).join(" ").trim();
+  if (!q) return "";
+  const d = await safe("video search", () => yt("search", { query: q, params: SEARCH_VIDEOS }, { timeoutMs: 8000 }), null);
+  if (!d) return "";
+  const want = normTitle(title);
+  const names = artistSet(artist || "");
+  // No vale un cover, karaoke, remix ni directo si la canción que suena no lo es.
+  const bad = /\b(cover|karaoke|instrumental|reaction|reacci[oó]n|remix|nightcore|sped up|speed up|slowed|8d|lo-?fi|tutorial|letra|lyrics|en vivo|live|ac[uú]stico|acoustic)\b/i;
+  const titleBad = bad.test(String(title || ""));
+  const list = collectItems(shelfOf(d))
+    .filter((x) => x && x.type === "track" && /^[A-Za-z0-9_-]{11}$/.test(x.id) && x.id !== videoId)
+    .map((x) => {
+      const t = normTitle(x.title);
+      let s = 0;
+      if (want && t) s += t === want ? 4 : t.includes(want) || want.includes(t) ? 3 : -3;
+      if (x.video) s += 2;
+      if (names.length && artistSet(x.artist || "").some((a) => names.includes(a))) s += 2;
+      if (bad.test(String(x.title || "")) !== titleBad) s -= 4;
+      return { x, s };
+    })
+    .filter((c) => c.s > 0)
+    .sort((a, b) => b.s - a.s);
+  return list.length ? list[0].x.id : "";
+}
+
+// El id de la pista que suena llevado a su videoclip (o el mismo si ya lo es o no se encuentra otro).
+async function videoIdFor(videoId, titleHint) {
+  const meta = await trackOf(videoId, titleHint || "");
+  const n = await safe("video pair", () => yt("next", { videoId }, { timeoutMs: 8000 }), null);
+  const paired = pairVideo(n, videoId);
+  if (paired) {
+    kino.log("video pair", videoId, "->", paired);
+    return paired;
+  }
+  // La cabecera de `next` también dice el título y el artista cuando la cola de Kino no los trae.
+  const head = (n && watchMetaOf(n, videoId)) || {};
+  const title = titleHint || meta.title || head.title || "";
+  const found = await searchVideoId(videoId, title, meta.artist || head.artist || "");
+  if (found) {
+    kino.log("video search", videoId, "->", found);
+    return found;
+  }
+  kino.log("video: sin videoclip emparejado, se usa", videoId);
+  return videoId;
+}
+
+async function resolveVideo(videoId, titleHint) {
   const cookie = savedCookie();
   if (!cookie) throw kino.error("auth_required", "ver video sin sesión", { userMessage: VIDEO_NO_SESSION });
-  const key = "stream:video:" + videoId;
+  const real = await videoIdFor(videoId, titleHint || "");
+  const key = "stream:video:" + real;
   const hit = cacheGet(key);
   if (hit) return hit;
-  const { client, sd, pick } = await playerForVideo(videoId, cookie);
+  const { client, sd, pick } = await playerForVideo(real, cookie);
   const v = pick.video;
   const label = String(v.qualityLabel || (v.height ? v.height + "p" : "")).slice(0, 20);
   const stream = { url: v.url, mime: mimeOf(v) || "video/mp4", headers: { "User-Agent": client.ua }, label: "Video" + (label ? " " + label : "") };
@@ -1783,8 +1867,14 @@ export async function resolve(ref, options) {
   kino.log("ytmusic v" + VERSION + " resolve");
   const canBrowse = !!(kino.browser && typeof kino.browser.capture === "function");
   // Botón "Ver video" del reproductor: la misma pista, pero con imagen. Sin sesión, avisa que hace falta iniciar sesión.
-  const asVideo = /^tv:([A-Za-z0-9_-]{11})/.exec(String(ref || ""));
-  if (asVideo) return resolveVideo(asVideo[1]);
+  const asVideo = /^tv:([A-Za-z0-9_-]{11})(?:\|(.*))?$/.exec(String(ref || ""));
+  if (asVideo) {
+    let vt = "";
+    try {
+      vt = decodeURIComponent(asVideo[2] || "");
+    } catch (e) {}
+    return resolveVideo(asVideo[1], vt);
+  }
   // Copia perezosa del navegador oculto (Kino la pide con su propio ref; si la pide el cambio automático tiene 20 s).
   const lazy = /^tb:([A-Za-z0-9_-]{11})$/.exec(String(ref || ""));
   if (lazy) {
