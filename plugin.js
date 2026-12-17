@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.12.0";
+const VERSION = "9.12.1";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -4913,7 +4913,15 @@ function slotTrack(context) {
 
 export async function playerSlot(context) {
   await null;
-  const p = slotTrack(context);
+  const c = context || {};
+  const p = slotTrack(c);
+  kino.log(
+    "slot",
+    "surface=" + String(c.surface || "-"),
+    "kind=" + String(c.kind || "-"),
+    "ref=" + String(c.ref || "").slice(0, 48),
+    (c.foreign === true ? "foreign " : "") + (c.live === true ? "live " : "") + "-> " + (p ? "button" : "none"),
+  );
   if (!p) return { items: [] };
   const linked = !!savedCookie();
   return { items: [{ id: SLOT_VIDEO, label: "Ver video", icon: linked ? "movie" : "lock" }] };
