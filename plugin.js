@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.13.3";
+const VERSION = "9.13.5";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -1370,29 +1370,15 @@ async function resolveDirect(videoId) {
     stream = { url: hlsUrl, mime: "application/vnd.apple.mpegurl", headers, label: "HLS" };
     if (ordered.length) stream.alternatives = ordered.slice(0, 2).map(plain);
   } else {
-    // ¿Funciona el rango dentro del enlace, sin encabezado Range? (una sola petición de prueba)
+    // URL directa, sin rango embebido: el reproductor pide los bytes con su propio Range
+    // (como hace BitChord). Embeber `range=` en la URL hace que googlevideo devuelva 403
+    // cuando el Range del reproductor no coincide.
     const f0 = ordered[0];
-    const len = Number(f0.contentLength);
-    let rangedOk = false;
-    if (Number.isFinite(len) && len > 1) {
-      const probe = withRange(f0.url, 1);
-      const withUa = await probeUrl(probe, ua, true);
-      rangedOk = withUa === 200 || withUa === 206;
-      kino.log("probe rango-en-url ->", withUa);
-    } else {
-      kino.log("probe rango-en-url: sin contentLength");
-    }
-    // Primero el enlace con el rango incluido (todo el archivo en una petición), luego los normales.
-    const list = [];
-    for (const f of ordered.slice(0, 3)) {
-      const l = Number(f.contentLength);
-      if (rangedOk && Number.isFinite(l) && l > 1) list.push(Object.assign(plain(f), { url: withRange(f.url, l - 1) }));
-    }
-    for (const f of ordered.slice(0, 3)) list.push(plain(f));
+    const list = ordered.slice(0, 3).map(plain);
     stream = list[0];
     const ms = Number(f0.approxDurationMs);
     if (Number.isFinite(ms) && ms > 0) stream.durationMs = Math.round(ms);
-    if (list.length > 1) stream.alternatives = list.slice(1, 6);
+    if (list.length > 1) stream.alternatives = list.slice(1);
   }
   if (expires) stream.expiresInSeconds = expires;
   return stream;
@@ -1753,7 +1739,7 @@ const CACHE_IDX = "streamIdx";
 const CACHE_MAX_BYTES = 150000;
 const CACHE_MAX_ENTRIES = 16;
 
-const cacheKey = (id) => "stream:" + (kino.config.get("quality") === "opus" ? "opus" : "aac") + ":" + id;
+const cacheKey = (id) => "stream2:" + (kino.config.get("quality") === "opus" ? "opus" : "aac") + ":" + id;
 
 function cacheGet(key) {
   try {
