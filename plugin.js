@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.13.1";
+const VERSION = "9.13.2";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -104,13 +104,14 @@ const CHANGELOG = [
 ];
 
 // Clientes para /player, en orden de preferencia. VISIONOS entrega URLs directas de audio que googlevideo
-// sirve completas y por rangos abiertos sin PO token (el que usa yt-dlp); IOS y ANDROID_VR piden ese token para
-// las URLs https: sin él solo dejan pasar un rango acotado de ~1 MB y el reproductor, que pide `bytes=0-`,
-// recibe 403. De IOS se usa el manifiesto HLS. Lo que caduca está aquí.
+// sirve completas y por rangos abiertos sin PO token para el opus (itag 251); el aac (itag 140) ahora
+// pide PO token y se descarta si falla la prueba. IOS aporta el manifiesto HLS, que no necesita token.
 const CLIENTS = [
   {
     ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
     id: "101",
+    origin: "https://www.youtube.com",
+    playerUrl: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
     client: {
       clientName: "VISIONOS",
       clientVersion: "1.02",
@@ -124,6 +125,8 @@ const CLIENTS = [
     ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
     id: "5",
     hls: true,
+    origin: "https://www.youtube.com",
+    playerUrl: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
     client: {
       clientName: "IOS",
       clientVersion: "20.10.4",
@@ -131,19 +134,6 @@ const CLIENTS = [
       deviceModel: "iPhone16,2",
       osName: "iPhone",
       osVersion: "18.3.2.22D82",
-    },
-  },
-  {
-    ua: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-    id: "28",
-    client: {
-      clientName: "ANDROID_VR",
-      clientVersion: "1.65.10",
-      deviceMake: "Oculus",
-      deviceModel: "Quest 3",
-      osName: "Android",
-      osVersion: "12L",
-      androidSdkVersion: 32,
     },
   },
 ];
@@ -1188,7 +1178,7 @@ function describe(f) {
 
 function orderFormats(formats, pref) {
   const audio = (formats || []).filter(
-    (f) => f && f.url && /^audio\//.test(f.mimeType || "") && !f.isDrc && (!f.audioTrack || f.audioTrack.audioIsDefault),
+    (f) => f && f.url && /^audio\//.test(f.mimeType || "") && !f.isDrc && (!f.audioTrack || f.audioTrack.audioIsDefault) && !/[?&]sabr=1(?:&|$)/.test(f.url),
   );
   const byRate = (a, b) => (b.bitrate || 0) - (a.bitrate || 0);
   const aac = audio.filter((f) => /^audio\/mp4/.test(f.mimeType)).sort(byRate);
@@ -1254,10 +1244,10 @@ async function playerFor(videoId) {
         "User-Agent": c.ua,
         "X-YouTube-Client-Name": c.id,
         "X-YouTube-Client-Version": c.client.clientVersion,
-        Origin: "https://www.youtube.com",
+        Origin: c.origin || "https://music.youtube.com",
       };
       if (vd) headers["X-Goog-Visitor-Id"] = vd;
-      r = await kino.fetch(PLAYER_URL, {
+      r = await kino.fetch(c.playerUrl || PLAYER_URL, {
         method: "POST",
         headers,
         body: {
@@ -1291,7 +1281,7 @@ async function playerFor(videoId) {
     }
     const sd = d.streamingData || {};
     const ordered = orderFormats(sd.adaptiveFormats, kino.config.get("quality"));
-    const hlsUrl = c.hls && typeof sd.hlsManifestUrl === "string" && /^https:\/\//.test(sd.hlsManifestUrl) ? sd.hlsManifestUrl : "";
+    let hlsUrl = c.hls && typeof sd.hlsManifestUrl === "string" && /^https:\/\//.test(sd.hlsManifestUrl) ? sd.hlsManifestUrl : "";
     if (!ordered.length && !hlsUrl) {
       kino.log("player", c.client.clientName, "sin audio utilizable");
       continue;
@@ -1309,10 +1299,32 @@ async function playerFor(videoId) {
       "pot=" + (queryParam(sample, "pot") ? "si" : "no"),
       "keys=" + (sample.indexOf("?") < 0 ? "" : sample.slice(sample.indexOf("?") + 1).split("&").map((x) => x.split("=")[0]).join(",")).slice(0, 300),
     );
-    // ¿Sirve de verdad? Se prueba la primera URL; si googlevideo la rechaza, se sigue con el cliente siguiente.
-    const st = await probeUrl(hlsUrl || ordered[0].url, c.ua, !!hlsUrl, Number(ordered[0] && ordered[0].contentLength));
-    kino.log("probe", c.client.clientName, hlsUrl ? "hls" : "itag " + ordered[0].itag, "->", st);
-    if (st === 200 || st === 206) return found;
+    // ¿Sirve de verdad? Se prueba primero el HLS (si hay) y luego cada formato de audio; se queda con el primero que googlevideo acepte.
+    let ok = false;
+    if (hlsUrl) {
+      const st = await probeUrl(hlsUrl, c.ua, true, 0);
+      kino.log("probe", c.client.clientName, "hls", "->", st);
+      if (st === 200 || st === 206) ok = true;
+      else hlsUrl = "";
+    }
+    if (!ok) {
+      for (const f of ordered) {
+        const st = await probeUrl(f.url, c.ua, false, Number(f.contentLength));
+        kino.log("probe", c.client.clientName, "itag " + f.itag, "->", st);
+        if (st === 200 || st === 206) {
+          // Reordenar para que el que funcionó quede primero.
+          const i = ordered.indexOf(f);
+          if (i > 0) {
+            ordered.splice(i, 1);
+            ordered.unshift(f);
+          }
+          ok = true;
+          break;
+        }
+      }
+    }
+    found.hlsUrl = hlsUrl;
+    if (ok) return found;
     if (!fallback) fallback = found;
   }
   if (fallback) {
@@ -1390,10 +1402,10 @@ const VIDEO_NO_SESSION = "Para ver el video necesitas iniciar sesión en YouTube
 // Con video y audio juntos (itag 18/22) si existe; si no, el mejor video mp4 hasta 1080p y su audio AAC.
 function pickVideo(sd) {
   const bySize = (a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0);
-  const muxed = ((sd && sd.formats) || []).filter((f) => f && f.url && /^video\/mp4/.test(f.mimeType || "") && !f.isDrc);
+  const muxed = ((sd && sd.formats) || []).filter((f) => f && f.url && /^video\/mp4/.test(f.mimeType || "") && !f.isDrc && !/[?&]sabr=1(?:&|$)/.test(f.url));
   if (muxed.length) return { video: muxed.slice().sort(bySize)[0], audio: null };
   const vids = ((sd && sd.adaptiveFormats) || []).filter(
-    (f) => f && f.url && /^video\/mp4/.test(f.mimeType || "") && !f.isDrc && (f.height || 0) <= 1080,
+    (f) => f && f.url && /^video\/mp4/.test(f.mimeType || "") && !f.isDrc && (f.height || 0) <= 1080 && !/[?&]sabr=1(?:&|$)/.test(f.url),
   );
   if (!vids.length) return null;
   const au = orderFormats(sd.adaptiveFormats, "aac")[0];
@@ -1415,12 +1427,12 @@ async function playerForVideo(videoId, cookie) {
           "User-Agent": c.ua,
           "X-YouTube-Client-Name": c.id,
           "X-YouTube-Client-Version": c.client.clientVersion,
-          Origin: "https://www.youtube.com",
+          Origin: c.origin || "https://music.youtube.com",
         },
         authHeaders(cookie),
       );
       if (vd) headers["X-Goog-Visitor-Id"] = vd;
-      r = await kino.fetch(PLAYER_URL, {
+      r = await kino.fetch(c.playerUrl || PLAYER_URL, {
         method: "POST",
         headers,
         body: {
@@ -1656,7 +1668,7 @@ function stripParams(url, names) {
   return url.slice(0, i) + (kept.length ? "?" + kept.join("&") : "");
 }
 
-const AD_FREE_MATCH = "^(?!.*[?&]ctier=).*videoplayback";
+const AD_FREE_MATCH = "^(?!.*[?&]ctier=)(?!.*[?&]sabr=1(?:&|$)).*videoplayback";
 
 async function resolveViaBrowser(videoId, timeoutMs) {
   let page;
@@ -1706,7 +1718,7 @@ async function resolveViaBrowser(videoId, timeoutMs) {
     }
   };
   for (const m of all) {
-    if (!m || !/^audio\//.test(queryParam(m.url, "mime")) || queryParam(m.url, "ctier")) continue; // nunca anuncios
+    if (!m || !/^audio\//.test(queryParam(m.url, "mime")) || queryParam(m.url, "ctier") || queryParam(m.url, "sabr") === "1") continue; // nunca anuncios ni SABR
     const plain = clean(m.url);
     add(plain, m.headers); // variante A: sin rango (el reproductor pide con su propio Range)
     const clen = Number(queryParam(plain, "clen"));
