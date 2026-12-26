@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.13.0";
+const VERSION = "9.13.1";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -1483,24 +1483,46 @@ const videoTypeOf = (r) =>
   r?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || "";
 
 // La pareja de [videoId] en una respuesta de `next`: su videoclip si suena la canción de estudio, o la
-// propia pista si ya es un videoclip. Null si YouTube no la empareja.
+// propia pista si ya es un videoclip. Devuelve { videoId, segments } donde `segments` es la lista de trozos
+// compartidos orientados desde la pista que suena hacia el videoclip (para convertir positionMs), o null si
+// YouTube no dio segmentMap. Null si YouTube no la empareja.
+function segmentsFromCounterpartEntry(el) {
+  const raw = (el && el.segmentMap && Array.isArray(el.segmentMap.segment)) ? el.segmentMap.segment : [];
+  const out = [];
+  for (const s of raw) {
+    const from = Number(s && s.primaryVideoStartTimeMilliseconds);
+    const to = Number(s && s.counterpartVideoStartTimeMilliseconds);
+    const len = Number(s && s.durationMilliseconds);
+    if (Number.isFinite(from) && Number.isFinite(to) && len > 0) out.push({ fromStartMs: from, toStartMs: to, durationMs: len });
+  }
+  return out.length ? out : null;
+}
+
 function pairVideo(n, videoId) {
   if (!n) return null;
   for (const w of findAll(n, "playlistPanelVideoWrapperRenderer")) {
     const primary = w && w.primaryRenderer && w.primaryRenderer.playlistPanelVideoRenderer;
     if (!primary) continue;
-    const halves = [];
+    const entries = [];
     for (const c of (w && w.counterpart) || []) {
       const r = c && c.counterpartRenderer && c.counterpartRenderer.playlistPanelVideoRenderer;
-      if (r) halves.push(r);
+      if (r) entries.push({ el: c, r });
     }
     const atv = (r) => videoTypeOf(r) === MUSIC_ATV_TYPE;
     if (primary.videoId === videoId) {
-      const other = halves.find((r) => r.videoId && r.videoId !== videoId && !atv(r));
-      if (other) return other.videoId;
-      if (!atv(primary)) return videoId;
-    } else if (halves.some((r) => r.videoId === videoId)) {
-      if (primary.videoId && primary.videoId !== videoId && !atv(primary)) return primary.videoId;
+      const other = entries.find((e) => e.r.videoId && e.r.videoId !== videoId && !atv(e.r));
+      if (other) {
+        const segs = segmentsFromCounterpartEntry(other.el); // primary = canción, counterpart = video: tal cual
+        return { videoId: other.r.videoId, segments: segs };
+      }
+      if (!atv(primary)) return { videoId: videoId, segments: null };
+    } else {
+      const songEntry = entries.find((e) => e.r.videoId === videoId);
+      if (songEntry && primary.videoId && primary.videoId !== videoId && !atv(primary)) {
+        const raw = segmentsFromCounterpartEntry(songEntry.el); // primary = video, counterpart = canción: se invierte
+        const segs = raw ? raw.map((s) => ({ fromStartMs: s.toStartMs, toStartMs: s.fromStartMs, durationMs: s.durationMs })) : null;
+        return { videoId: primary.videoId, segments: segs };
+      }
     }
   }
   return null;
@@ -1533,25 +1555,55 @@ async function searchVideoId(videoId, title, artist) {
   return list.length ? list[0].x.id : "";
 }
 
-// El id de la pista que suena llevado a su videoclip (o el mismo si ya lo es o no se encuentra otro).
-async function videoIdFor(videoId, titleHint) {
+// El videoclip de la pista que suena (id y, si YouTube lo emparejó, el segmentMap para convertir la posición).
+// Se cachea un rato para reusarlo en el botón "Ver video" y en resolve().
+const VIDEO_PAIR_CACHE = new Map();
+async function videoPairInfo(videoId, titleHint) {
+  const cached = VIDEO_PAIR_CACHE.get(videoId);
+  if (cached && cached.exp > Date.now()) return cached.value;
   const meta = await trackOf(videoId, titleHint || "");
   const n = await safe("video pair", () => yt("next", { videoId }, { timeoutMs: 8000 }), null);
   const paired = pairVideo(n, videoId);
+  let result;
   if (paired) {
-    kino.log("video pair", videoId, "->", paired);
-    return paired;
+    kino.log("video pair", videoId, "->", paired.videoId, "segments=" + (paired.segments ? paired.segments.length : 0));
+    result = { videoId: paired.videoId, segments: paired.segments || null };
+  } else {
+    // La cabecera de `next` también dice el título y el artista cuando la cola de Kino no los trae.
+    const head = (n && watchMetaOf(n, videoId)) || {};
+    const title = titleHint || meta.title || head.title || "";
+    const found = await searchVideoId(videoId, title, meta.artist || head.artist || "");
+    if (found) {
+      kino.log("video search", videoId, "->", found);
+      result = { videoId: found, segments: null };
+    } else {
+      kino.log("video: sin videoclip emparejado, se usa", videoId);
+      result = { videoId: videoId, segments: null };
+    }
   }
-  // La cabecera de `next` también dice el título y el artista cuando la cola de Kino no los trae.
-  const head = (n && watchMetaOf(n, videoId)) || {};
-  const title = titleHint || meta.title || head.title || "";
-  const found = await searchVideoId(videoId, title, meta.artist || head.artist || "");
-  if (found) {
-    kino.log("video search", videoId, "->", found);
-    return found;
+  VIDEO_PAIR_CACHE.set(videoId, { value: result, exp: Date.now() + 300000 });
+  return result;
+}
+
+// Compatibilidad: el id del videoclip.
+async function videoIdFor(videoId, titleHint) {
+  const info = await videoPairInfo(videoId, titleHint || "");
+  return info.videoId;
+}
+
+// Convierte una posición en milisegundos de la canción a la posición equivalente en el videoclip usando
+// el segmentMap de la pareja (como BitChord). Si no hay segmentos, devuelve la posición sin cambios.
+function mapVideoPosition(segments, positionMs) {
+  if (!segments || !segments.length) return Number.isFinite(positionMs) ? positionMs : 0;
+  const pos = Number.isFinite(positionMs) ? positionMs : 0;
+  const segs = segments.slice().sort((a, b) => a.fromStartMs - b.fromStartMs);
+  for (const s of segs) {
+    if (pos < s.fromStartMs) return s.toStartMs;
+    const into = pos - s.fromStartMs;
+    if (into < s.durationMs) return s.toStartMs + into;
   }
-  kino.log("video: sin videoclip emparejado, se usa", videoId);
-  return videoId;
+  const last = segs[segs.length - 1];
+  return last.toStartMs + last.durationMs;
 }
 
 async function resolveVideo(videoId, titleHint) {
@@ -5062,8 +5114,15 @@ export async function playerSlotAction(event, context) {
   // El cambio lo hace Kino con su resolve() normal (ref "tv:"). Si no hay sesión, resolve() devuelve
   // el aviso "Para ver el video necesitas iniciar sesión en YouTube Music...".
   const title = String(c.title || p.title || "Video").slice(0, 200);
+  // Busca el videoclip oficial y convierte la posición de la canción a la del videoclip con su segmentMap.
+  const info = await videoPairInfo(p.id, title);
   const play = { ref: "tv:" + p.id + "|" + encodeURIComponent(title), kind: "movie", id: p.id, title };
   const pos = Number(c.positionMs);
-  if (Number.isFinite(pos) && Math.floor(pos) > 0) play.positionMs = Math.floor(pos);
+  const basePos = Number.isFinite(pos) ? pos : 0;
+  if (info && info.segments && info.segments.length) {
+    play.positionMs = Math.max(0, Math.floor(mapVideoPosition(info.segments, basePos)));
+  } else if (Number.isFinite(pos) && Math.floor(pos) > 0) {
+    play.positionMs = Math.floor(pos);
+  }
   return { play };
 }
