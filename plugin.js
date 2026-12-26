@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.13.5";
+const VERSION = "9.13.7";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -1350,6 +1350,24 @@ async function playerFor(videoId) {
   });
 }
 
+// Prueba el ÚLTIMO byte del archivo: dice si la URL deja leer todo el contenido (206). YouTube
+// devuelve 403 en el último byte cuando corta la pista sin PO token y, además, ahora exige un
+// rango acotado: un `Range: bytes=0-` sin fin da 403 y solo `bytes=0-N` responde.
+async function probeTail(url, ua, clen) {
+  const end = clen - 1;
+  const start = Math.max(0, end - 1);
+  try {
+    const r = await kino.fetch(url, {
+      headers: { "User-Agent": ua, Range: "bytes=" + start + "-" + end },
+      cookies: false,
+      timeoutMs: 8000,
+    });
+    return r.status;
+  } catch (e) {
+    return String(e.code || "error");
+  }
+}
+
 // --- Camino 1: URL directa pedida a /player (rápido, pero YouTube lo bloquea a veces) ---------
 
 // Misma URL con el rango dentro del propio enlace (googlevideo lo acepta como parámetro `range`), para no
@@ -1370,15 +1388,32 @@ async function resolveDirect(videoId) {
     stream = { url: hlsUrl, mime: "application/vnd.apple.mpegurl", headers, label: "HLS" };
     if (ordered.length) stream.alternatives = ordered.slice(0, 2).map(plain);
   } else {
-    // URL directa, sin rango embebido: el reproductor pide los bytes con su propio Range
-    // (como hace BitChord). Embeber `range=` en la URL hace que googlevideo devuelva 403
-    // cuando el Range del reproductor no coincide.
-    const f0 = ordered[0];
-    const list = ordered.slice(0, 3).map(plain);
+    // Preferimos un formato cuyo ÚLTIMO byte se pueda leer (206): si YouTube corta la pista sin
+    // PO token, el formato grande falla y uno pequeño (itag 139/249) pasa entero.
+    const readable = [];
+    for (const f of ordered.slice(0, 4)) {
+      const l = Number(f.contentLength);
+      if (!Number.isFinite(l) || l < 2) continue;
+      const st = await probeTail(f.url, ua, l);
+      kino.log("probe último byte itag", f.itag, "->", st);
+      if (st === 200 || st === 206) readable.push(f);
+    }
+    const pool = readable.length ? readable : ordered.slice(0, 3);
+    // YouTube ahora rechaza `Range: bytes=0-` (abierto). Mandamos un rango acotado de todo el
+    // archivo; el reproductor lo reenvía y googlevideo acepta. El enlace sin rango queda como
+    // alternativa por si el reproductor prefiere pedir los trozos por su cuenta.
+    const bounded = (f) => {
+      const l = Number(f.contentLength);
+      const s = plain(f);
+      if (Number.isFinite(l) && l > 1) s.headers = Object.assign({}, headers, { Range: "bytes=0-" + (l - 1) });
+      return s;
+    };
+    const list = pool.map(bounded).concat(pool.map(plain));
+    const f0 = pool[0];
     stream = list[0];
     const ms = Number(f0.approxDurationMs);
     if (Number.isFinite(ms) && ms > 0) stream.durationMs = Math.round(ms);
-    if (list.length > 1) stream.alternatives = list.slice(1);
+    if (list.length > 1) stream.alternatives = list.slice(1, 7);
   }
   if (expires) stream.expiresInSeconds = expires;
   return stream;
@@ -1739,7 +1774,7 @@ const CACHE_IDX = "streamIdx";
 const CACHE_MAX_BYTES = 150000;
 const CACHE_MAX_ENTRIES = 16;
 
-const cacheKey = (id) => "stream2:" + (kino.config.get("quality") === "opus" ? "opus" : "aac") + ":" + id;
+const cacheKey = (id) => "stream3:" + (kino.config.get("quality") === "opus" ? "opus" : "aac") + ":" + id;
 
 function cacheGet(key) {
   try {
