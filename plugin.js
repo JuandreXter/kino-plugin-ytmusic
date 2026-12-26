@@ -10,7 +10,7 @@ const API = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN = "https://music.youtube.com";
 const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 const WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
-const VERSION = "9.13.2";
+const VERSION = "9.13.3";
 // Cada ajuste "password" admite 500 caracteres como máximo (límite de Kino): por eso 4 partes = 2000.
 const COOKIE_KEYS = ["cookieA", "cookieB", "cookieC", "cookieD"];
 
@@ -1237,6 +1237,9 @@ async function playerFor(videoId) {
   let lastStatus = null;
   let fallback = null;
   for (const c of CLIENTS) {
+    // BitChord: un cliente que rechazó una pista queda fuera 10 min.
+    const exclKey = "excl:" + c.client.clientName;
+    if (kino.storage.get(exclKey)) { kino.log("player", c.client.clientName, "excluded (10 min)"); continue; }
     let r;
     try {
       const headers = {
@@ -1277,6 +1280,7 @@ async function playerFor(videoId) {
       lastPlayability = { status: String(status.status || "") };
       const sub = JSON.stringify(status.errorScreen || {}).match(/"text":"([^"]{1,120})"/);
       kino.log("player", c.client.clientName, String(status.status), "reason=" + String(status.reason || "").slice(0, 120), sub ? "sub=" + sub[1] : "");
+      kino.storage.set(exclKey, "1", { ttlMs: 10 * 60 * 1000 });
       continue;
     }
     const sd = d.streamingData || {};
@@ -1325,6 +1329,7 @@ async function playerFor(videoId) {
     }
     found.hlsUrl = hlsUrl;
     if (ok) return found;
+    kino.storage.set(exclKey, "1", { ttlMs: 10 * 60 * 1000 });
     if (!fallback) fallback = found;
   }
   if (fallback) {
